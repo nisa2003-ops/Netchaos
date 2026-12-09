@@ -67,3 +67,69 @@ class RequestContextMiddleware:
                 },
             )
             reset_request_id(token)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Manage startup and shutdown lifecycle events."""
+    settings: Settings = app.state.settings
+    logger.info(
+        "NetChaos backend starting",
+        extra={
+            "service": settings.app_name,
+            "version": settings.app_version,
+            "environment": settings.environment.value,
+            "api_prefix": settings.api_v1_prefix,
+        },
+    )
+    try:
+        yield
+    finally:
+        logger.info(
+            "NetChaos backend shutting down",
+            extra={
+                "service": settings.app_name,
+                "version": settings.app_version,
+            },
+        )
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    """Create and configure a FastAPI application instance."""
+    resolved_settings = settings or get_settings()
+    configure_logging(
+        log_level=resolved_settings.log_level,
+        log_format=resolved_settings.log_format,
+    )
+
+    started_at = datetime.now(timezone.utc)
+    app = FastAPI(
+        title=resolved_settings.app_name,
+        version=resolved_settings.app_version,
+        debug=resolved_settings.debug,
+        lifespan=lifespan,
+        docs_url="/docs",
+        redoc_url="/redoc",
+        openapi_url=f"{resolved_settings.api_v1_prefix}/openapi.json",
+    )
+
+    app.state.settings = resolved_settings
+    app.state.started_at = started_at
+    app.state.health_service = HealthService(resolved_settings, started_at=started_at)
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=resolved_settings.cors_origins,
+        allow_credentials=resolved_settings.cors_allow_credentials,
+        allow_methods=resolved_settings.cors_allow_methods,
+        allow_headers=resolved_settings.cors_allow_headers,
+    )
+    app.add_middleware(RequestContextMiddleware)
+
+    register_exception_handlers(app)
+    app.include_router(api_router, prefix=resolved_settings.api_v1_prefix)
+
+    return app
+
+
+app = create_app()
