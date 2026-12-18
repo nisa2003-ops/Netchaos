@@ -1,0 +1,80 @@
+name: netchaos-sample-app
+
+networks:
+  sample-app-net:
+    name: netchaos-sample-net
+    driver: bridge
+
+services:
+  downstream-service:
+    build:
+      context: ../../sample-app
+      dockerfile: downstream/Dockerfile
+    container_name: netchaos-sample-downstream
+    ports:
+      - "127.0.0.1:8082:8082"
+    environment:
+      DOWNSTREAM_SERVICE_NAME: ${DOWNSTREAM_SERVICE_NAME:-sample-downstream-service}
+      DOWNSTREAM_LOG_LEVEL: ${DOWNSTREAM_LOG_LEVEL:-INFO}
+      DOWNSTREAM_LOG_FORMAT: ${DOWNSTREAM_LOG_FORMAT:-json}
+      DOWNSTREAM_PROCESSING_DELAY_MS: ${DOWNSTREAM_PROCESSING_DELAY_MS:-10}
+    networks:
+      - sample-app-net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8082/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    restart: unless-stopped
+
+  api-service:
+    build:
+      context: ../../sample-app
+      dockerfile: api/Dockerfile
+    container_name: netchaos-sample-api
+    ports:
+      - "127.0.0.1:8081:8081"
+    environment:
+      API_SERVICE_NAME: ${API_SERVICE_NAME:-sample-backend-api}
+      API_LOG_LEVEL: ${API_LOG_LEVEL:-INFO}
+      API_LOG_FORMAT: ${API_LOG_FORMAT:-json}
+      API_DOWNSTREAM_BASE_URL: http://downstream-service:8082
+      API_DOWNSTREAM_TARGET_NAME: downstream-service
+      API_DOWNSTREAM_TIMEOUT_SECONDS: ${API_DOWNSTREAM_TIMEOUT_SECONDS:-1.5}
+      API_DOWNSTREAM_CONNECT_TIMEOUT_SECONDS: ${API_DOWNSTREAM_CONNECT_TIMEOUT_SECONDS:-0.5}
+      API_DOWNSTREAM_READINESS_TIMEOUT_SECONDS: ${API_DOWNSTREAM_READINESS_TIMEOUT_SECONDS:-1.0}
+      API_DOWNSTREAM_MAX_RETRIES: ${API_DOWNSTREAM_MAX_RETRIES:-2}
+      API_DOWNSTREAM_RETRY_BACKOFF_SECONDS: ${API_DOWNSTREAM_RETRY_BACKOFF_SECONDS:-0.1}
+      API_DOWNSTREAM_RETRY_MAX_BACKOFF_SECONDS: ${API_DOWNSTREAM_RETRY_MAX_BACKOFF_SECONDS:-1.0}
+      API_DOWNSTREAM_RETRY_STATUS_CODES: ${API_DOWNSTREAM_RETRY_STATUS_CODES:-500,502,503,504}
+    depends_on:
+      downstream-service:
+        condition: service_healthy
+    networks:
+      - sample-app-net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: netchaos-sample-prometheus
+    profiles:
+      - monitoring
+    ports:
+      - "127.0.0.1:9091:9090"
+    volumes:
+      - ../../monitoring/prometheus/prometheus.sample-app.yml:/etc/prometheus/prometheus.yml:ro
+    depends_on:
+      api-service:
+        condition: service_healthy
+      downstream-service:
+        condition: service_healthy
+    networks:
+      - sample-app-net
+    restart: unless-stopped
