@@ -8,7 +8,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Any
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -87,6 +87,38 @@ class Settings(BaseSettings):
     cors_allow_methods: Annotated[list[str], NoDecode] = Field(default_factory=lambda: ["*"])
     cors_allow_headers: Annotated[list[str], NoDecode] = Field(default_factory=lambda: ["*"])
 
+    database_url: str = Field(
+        default="postgresql+psycopg://netchaos:netchaos@localhost:5432/netchaos",
+        description="SQLAlchemy database URL (PostgreSQL in production/development).",
+    )
+    database_pool_size: int = Field(default=5, ge=1, le=50)
+    database_max_overflow: int = Field(default=10, ge=0, le=100)
+    database_echo: bool = False
+
+    experiment_min_duration_seconds: int = Field(default=5, ge=1, le=3600)
+    experiment_max_duration_seconds: int = Field(default=3600, ge=5, le=86400)
+    allowed_docker_targets: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: [
+            "api-service",
+            "downstream-service",
+            "sample-backend-api",
+            "sample-downstream-service",
+            "netchaos-sample-api",
+            "netchaos-sample-downstream",
+        ]
+    )
+    allowed_k8s_namespaces: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["default", "netchaos", "netchaos-sample"]
+    )
+    allowed_k8s_targets: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: [
+            "api-service",
+            "downstream-service",
+            "sample-backend-api",
+            "sample-downstream-service",
+        ]
+    )
+
     @field_validator("api_v1_prefix")
     @classmethod
     def normalize_api_prefix(cls, value: str) -> str:
@@ -108,11 +140,38 @@ class Settings(BaseSettings):
             raise ValueError(f"Invalid log_level '{value}'. Expected one of: {allowed}")
         return normalized
 
-    @field_validator("cors_origins", "cors_allow_methods", "cors_allow_headers", mode="before")
+    @field_validator(
+        "cors_origins",
+        "cors_allow_methods",
+        "cors_allow_headers",
+        "allowed_docker_targets",
+        "allowed_k8s_namespaces",
+        "allowed_k8s_targets",
+        mode="before",
+    )
     @classmethod
     def parse_list_setting(cls, value: Any, info: Any) -> list[str]:
         """Support both JSON lists and comma-separated values for list settings."""
         return _parse_string_list(value, info.field_name)
+
+    @field_validator("database_url")
+    @classmethod
+    def validate_database_url(cls, value: str) -> str:
+        """Ensure database_url is non-empty."""
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("database_url must not be empty")
+        return cleaned
+
+    @model_validator(mode="after")
+    def validate_duration_bounds(self) -> Settings:
+        """Ensure maximum experiment duration is >= minimum experiment duration."""
+        if self.experiment_max_duration_seconds < self.experiment_min_duration_seconds:
+            raise ValueError(
+                "experiment_max_duration_seconds must be greater than or equal to "
+                "experiment_min_duration_seconds"
+            )
+        return self
 
 
 @lru_cache(maxsize=1)
