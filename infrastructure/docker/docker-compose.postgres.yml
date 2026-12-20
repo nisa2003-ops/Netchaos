@@ -1,0 +1,23 @@
+name: netchaos-db
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: netchaos-postgres
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-netchaos}
+      POSTGRES_USER: ${POSTGRES_USER:-netchaos}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-netchaos}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - netchaos_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-netchaos} -d ${POSTGRES_DB:-netchaos}"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+volumes:
+  netchaos_postgres_data:
