@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import FastAPI, Request, status
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -45,8 +46,84 @@ class ReadinessError(AppError):
         )
 
 
+class BadRequestError(AppError):
+    """Raised when a client request violates domain rules."""
+
+    def __init__(
+        self,
+        message: str = "Invalid request.",
+        *,
+        error_code: str = "bad_request",
+        details: Any | None = None,
+    ) -> None:
+        super().__init__(
+            message,
+            status_code=status.HTTP_400_BAD_REQUEST,
+            error_code=error_code,
+            details=details,
+        )
+
+
+class NotFoundError(AppError):
+    """Raised when a requested resource does not exist."""
+
+    def __init__(self, message: str = "Resource not found.", details: Any | None = None) -> None:
+        super().__init__(
+            message,
+            status_code=status.HTTP_404_NOT_FOUND,
+            error_code="not_found",
+            details=details,
+        )
+
+
+class ConflictError(AppError):
+    """Raised when an operation conflicts with the current resource state."""
+
+    def __init__(
+        self,
+        message: str = "Operation conflicts with current resource state.",
+        *,
+        error_code: str = "conflict",
+        details: Any | None = None,
+    ) -> None:
+        super().__init__(
+            message,
+            status_code=status.HTTP_409_CONFLICT,
+            error_code=error_code,
+            details=details,
+        )
+
+
+class InvalidStateTransitionError(ConflictError):
+    """Raised when an experiment lifecycle transition is disallowed."""
+
+    def __init__(self, message: str, details: Any | None = None) -> None:
+        super().__init__(
+            message,
+            error_code="invalid_state_transition",
+            details=details,
+        )
+
+
+class TargetNotAllowedError(AppError):
+    """Raised when an experiment targets an external or non-allowlisted workload."""
+
+    def __init__(self, message: str, details: Any | None = None) -> None:
+        super().__init__(
+            message,
+            status_code=status.HTTP_403_FORBIDDEN,
+            error_code="target_not_allowed",
+            details=details,
+        )
+
+
 def _resolve_request_id(request: Request) -> str | None:
     return get_request_id() or getattr(request.state, "request_id", None)
+
+
+def _sanitize_validation_errors(errors: Any) -> Any:
+    """Ensure Pydantic validation error payloads (including ctx errors) are JSON-safe."""
+    return jsonable_encoder(errors, custom_encoder={Exception: str})
 
 
 def _error_response(
@@ -57,11 +134,12 @@ def _error_response(
     request_id: str | None = None,
     details: Any | None = None,
 ) -> JSONResponse:
+    safe_details = _sanitize_validation_errors(details) if details is not None else None
     payload = ErrorResponse(
         error=ErrorDetail(
             code=code,
             message=message,
-            details=details,
+            details=safe_details,
             request_id=request_id,
         )
     )
@@ -108,14 +186,14 @@ async def _handle_validation_error(request: Request, exc: RequestValidationError
     logger.warning(
         "Request validation failed",
         extra={
-            "status_code": status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "status_code": status.HTTP_422_UNPROCESSABLE_CONTENT,
             "path": request.url.path,
             "method": request.method,
             "error_count": len(exc.errors()),
         },
     )
     return _error_response(
-        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         code="validation_error",
         message="Request validation failed.",
         request_id=_resolve_request_id(request),
