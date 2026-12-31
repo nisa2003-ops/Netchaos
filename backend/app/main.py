@@ -17,6 +17,8 @@ from app.api.router import api_router
 from app.core.config import Settings, get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging, get_logger, reset_request_id, set_request_id
+from app.db.session import DatabaseManager
+from app.services.experiment_service import ExperimentService
 from app.services.health_service import HealthService
 
 logger = get_logger(__name__)
@@ -85,6 +87,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        db_manager: DatabaseManager | None = getattr(app.state, "db", None)
+        if db_manager is not None:
+            db_manager.dispose()
         logger.info(
             "NetChaos backend shutting down",
             extra={
@@ -94,7 +99,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         )
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    *,
+    db_manager: DatabaseManager | None = None,
+) -> FastAPI:
     """Create and configure a FastAPI application instance."""
     resolved_settings = settings or get_settings()
     configure_logging(
@@ -115,7 +124,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.state.settings = resolved_settings
     app.state.started_at = started_at
+    app.state.db = db_manager or DatabaseManager(resolved_settings)
     app.state.health_service = HealthService(resolved_settings, started_at=started_at)
+    app.state.experiment_service = ExperimentService(resolved_settings)
 
     app.add_middleware(
         CORSMiddleware,
