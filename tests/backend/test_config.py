@@ -82,3 +82,20 @@ def test_invalid_port_raises() -> None:
     """Out-of-range TCP ports should fail validation."""
     with pytest.raises(ValidationError):
         Settings(_env_file=None, port=70000)
+
+
+def test_invalid_experiment_duration_bounds_raises() -> None:
+    """Maximum experiment duration must be >= minimum experiment duration."""
+    with pytest.raises(ValidationError):
+        Settings(
+            _env_file=None,
+            experiment_min_duration_seconds=120,
+            experiment_max_duration_seconds=60,
+        )
+
+
+def test_target_allowlists_parse_comma_separated(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Allowlist settings should parse comma-separated strings cleanly."""
+    monkeypatch.setenv("NETCHAOS_ALLOWED_DOCKER_TARGETS", "svc-a, svc-b")
+    settings = Settings(_env_file=None)
+    assert settings.allowed_docker_targets == ["svc-a", "svc-b"]
